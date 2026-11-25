@@ -1136,6 +1136,26 @@ public partial class MainWindow : Window
         return (++_diffSerial, _diffCts.Token);
     }
 
+    private static readonly Task<byte[]?> NoFile = Task.FromResult<byte[]?>(null);
+
+    /// <summary>
+    /// Shows an image file's two versions and their per-pixel difference instead of a line diff. False when neither
+    /// side decodes as an image, so the caller carries on with the ordinary diff.
+    /// </summary>
+    private async Task<bool> ShowImageDiffAsync(int serial, string title, string leftLabel, string rightLabel, Task<byte[]?> before, Task<byte[]?> after)
+    {
+        var images = await ImageDiff.LoadAsync(await before, await after);
+        if (serial != _diffSerial) return true; // something else was selected meanwhile; nothing left to show
+        if (images == null) return false;
+        Diff.ShowImages(title, images, leftLabel, rightLabel);
+        return true;
+    }
+
+    private Task<bool> ShowCommitImageDiffAsync(int serial, string title, CommitInfo c, string path, string? oldPath, CancellationToken ct)
+        => ShowImageDiffAsync(serial, title, "Before", "After",
+            c.Parents.Length > 0 ? _repo!.BlobAsync(c.Parents[0], oldPath ?? path, ct) : NoFile,
+            _repo!.BlobAsync(c.Hash, path, ct));
+
     private async Task ShowStashDiffAsync(StashInfo s)
     {
         if (_repo == null) return;
@@ -1196,6 +1216,7 @@ public partial class MainWindow : Window
         _reloadDiff = () => ShowCommitDiffAsync(c, entry);
         _diffList = CommitFiles;
         var (serial, ct) = BeginDiffLoad();
+        if (ImageDiff.IsImagePath(entry.Path) && await ShowCommitImageDiffAsync(serial, $"{entry.Display}  @ {c.ShortHash}", c, entry.Path, entry.File.OldPath, ct)) return;
         var text = await _repo.DiffCommitFileAsync(c, entry.File, ct);
         if (serial != _diffSerial) return;
         Diff.Show($"{entry.Display}  @ {c.ShortHash}", text, DiffMode.ReadOnly, history: CommitContext(c, entry.Path, entry.File.OldPath));
@@ -1343,6 +1364,7 @@ public partial class MainWindow : Window
             Diff.Show($"{h.Path}  @ {h.Commit.ShortHash}  (followed lines only)", h.LinePatch, DiffMode.ReadOnly, history: ctx);
             return;
         }
+        if (ImageDiff.IsImagePath(h.Path) && await ShowCommitImageDiffAsync(serial, $"{h.PathText}  @ {h.Commit.ShortHash}", h.Commit, h.Path, h.PrevPath, ct)) return;
         var text = await _repo.DiffCommitFileAsync(h.Commit, new FileStatus { Path = h.Path, OldPath = h.PrevPath }, ct);
         if (serial == _diffSerial) Diff.Show($"{h.PathText}  @ {h.Commit.ShortHash}", text, DiffMode.ReadOnly, history: ctx);
     }
@@ -1491,6 +1513,16 @@ public partial class MainWindow : Window
         var (serial, ct) = BeginDiffLoad();
         if (entry == null) { Diff.Clear(); return; }
         _diffList = entry.Staged ? StagedList : UnstagedList;
+        if (ImageDiff.IsImagePath(entry.Path))
+        {
+            // Staged: HEAD against the index. Unstaged: the index against the file on disk (HEAD while a conflict leaves no single staged version).
+            var f = entry.File;
+            string? baseRev = entry.Staged || f.Conflicted ? "HEAD" : null;
+            var before = !entry.Staged && f.Untracked ? NoFile : _repo.BlobAsync(baseRev, entry.Staged ? f.OldPath ?? f.Path : f.Path, ct);
+            var after = entry.Staged ? _repo.BlobAsync(null, f.Path, ct) : _repo.WorkFileAsync(f.Path, ct);
+            if (await ShowImageDiffAsync(serial, (entry.Staged ? "Staged: " : "Unstaged: ") + entry.Display,
+                    baseRev ?? "Index (staged)", entry.Staged ? "Index (staged)" : "Working tree", before, after)) return;
+        }
         var (text, isLfs) = await _repo.DiffAsync(entry.File, entry.Staged, ct);
         if (serial != _diffSerial) return;
         // LFS content diffs can't be applied to the index (it holds pointers), so no line/hunk staging.

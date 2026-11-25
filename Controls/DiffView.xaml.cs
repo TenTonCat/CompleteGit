@@ -223,10 +223,127 @@ public partial class DiffView : UserControl
         StatsText.Text = "";
         LeftTitle.Text = ""; RightTitle.Text = "";
         SideTitles.Visibility = Visibility.Collapsed;
+        SetImages(null);
         Lines.ItemsSource = null;
         _headers = new(); _lines = new(); _hunks = new(); _rows = new();
         UpdateButtons();
         UpdateHBar();
+    }
+
+    // ---------------------------------------------------------------- images
+
+    private ImageDiff? _images;
+
+    /// <summary>Shows an image file as before, after and per-pixel difference, in place of the line diff.</summary>
+    public void ShowImages(string title, ImageDiff images, string leftLabel, string rightLabel)
+    {
+        bool sameFile = title == _title && _images != null;
+        if (_editing != null) EndEdit(save: true);
+        Clear();
+        _pendingJump = 0;
+        _title = title;
+        TitleText.Text = title;
+        // A new file starts from whichever way of lining the versions up fits better; a refresh keeps the choice made.
+        if (!sameFile || !images.Resized) ScaleCheck.IsChecked = images.AutoScaled;
+        SetImages(images);
+        ShowSide(images.A, ImageA, ImageATitle, ImageANone, leftLabel, "Not in this version (file added)");
+        ShowSide(images.B, ImageB, ImageBTitle, ImageBNone, rightLabel, "Not in this version (file deleted)");
+        ApplyImageView();
+    }
+
+    private static void ShowSide(ImageDiff.Side? side, Image image, TextBlock title, TextBlock none, string label, string missing)
+    {
+        image.Source = side?.Bitmap;
+        title.Text = side != null ? $"{label}   {side.Info}" : label;
+        none.Text = side != null ? "" : missing;
+    }
+
+    /// <summary>Switches between the line list and the image panes; null goes back to lines.</summary>
+    private void SetImages(ImageDiff? images)
+    {
+        _images = images;
+        bool on = images != null;
+        ImagePane.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        Lines.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        AmplifyCheck.Visibility = ActualSizeCheck.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        ScaleCheck.Visibility = images?.Resized == true ? Visibility.Visible : Visibility.Collapsed;
+        WholeFileCheck.Visibility = SideBySideCheck.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        if (!on) ImageA.Source = ImageB.Source = ImageD.Source = null;
+    }
+
+    private void ImageOption_Changed(object s, RoutedEventArgs e) => ApplyImageView();
+    private void ImageView_SizeChanged(object s, SizeChangedEventArgs e) => ApplyImageView();
+
+    /// <summary>
+    /// Lays the three panes out. They share one canvas (the area both versions are placed in) at one zoom, so a
+    /// version that is smaller, or sits at an offset, is drawn that way in its pane and lines up with the difference.
+    /// </summary>
+    private void ApplyImageView()
+    {
+        if (_images is not { } im) return;
+        bool actual = ActualSizeCheck.IsChecked == true;
+        var cmp = im.Compare(ScaleCheck.IsChecked == true);
+        var only = (im.A ?? im.B)!;
+        int cw = cmp?.Width ?? only.Width, ch = cmp?.Height ?? only.Height;
+        if (cmp == null && im.A != null && im.B != null) { cw = Math.Max(im.A.Width, im.B.Width); ch = Math.Max(im.A.Height, im.B.Height); }
+        double zoom = actual || ScrollA.ActualWidth <= 0 || ScrollA.ActualHeight <= 0 ? 1 : Math.Min(ScrollA.ActualWidth / cw, ScrollA.ActualHeight / ch);
+
+        ImageD.Source = cmp?.Difference(AmplifyCheck.IsChecked == true);
+        // Scaled to match, the old image is drawn stretched over the whole canvas, as it was compared.
+        bool stretchA = cmp?.Scaled == true;
+        Place(ScrollA, CanvasA, FrameA, ImageA, im.A == null ? null : stretchA ? new Rect(0, 0, cw, ch) : new Rect(cmp?.Ax ?? 0, cmp?.Ay ?? 0, im.A.Width, im.A.Height));
+        Place(ScrollB, CanvasB, FrameB, ImageB, im.B == null ? null : new Rect(cmp?.Bx ?? 0, cmp?.By ?? 0, im.B.Width, im.B.Height));
+        Place(ScrollD, CanvasD, FrameD, ImageD, cmp == null ? null : new Rect(0, 0, cw, ch));
+
+        void Place(ScrollViewer scroll, Grid canvas, Border frame, Image image, Rect? at)
+        {
+            scroll.HorizontalScrollBarVisibility = scroll.VerticalScrollBarVisibility = actual ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+            canvas.Visibility = at != null ? Visibility.Visible : Visibility.Collapsed;
+            if (at is not { } r) return;
+            canvas.Width = cw * zoom;
+            canvas.Height = ch * zoom;
+            frame.Margin = new Thickness(r.X * zoom, r.Y * zoom, 0, 0);
+            image.Width = r.Width * zoom;
+            image.Height = r.Height * zoom;
+            // Enlarged, pixels stay crisp squares; reduced, they are averaged.
+            RenderOptions.SetBitmapScalingMode(image, zoom >= 1 ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
+        }
+
+        ImageDTitle.Text = "Difference";
+        if (cmp == null)
+        {
+            StatsText.Text = "";
+            ImageDNone.Text = im.A != null && im.B != null ? "Too large to compare" : "Nothing to compare with";
+            return;
+        }
+        ImageDNone.Text = "";
+        double pct = 100.0 * cmp.ChangedPixels / Math.Max(1, cmp.SharedPixels);
+        bool placed = im.Resized && !cmp.Scaled;
+        string stats = cmp.ChangedPixels == 0 ? (placed ? "shared area identical" : "pixels identical")
+                     : $"{cmp.ChangedPixels:N0} px differ ({(pct < 0.01 ? "<0.01" : pct.ToString("0.##"))}%{(placed ? " of the shared area" : "")})";
+        if (im.Resized)
+            stats += $"   {im.A!.Width} × {im.A.Height} → {im.B!.Width} × {im.B.Height}, " + (cmp.Scaled ? "old scaled to match" : $"old placed {cmp.Anchor}");
+        StatsText.Text = stats;
+        ImageDTitle.Text += (cmp.ChangedPixels == 0 ? "   none" : $"   {cmp.ChangedPixels:N0} px")
+                          + (placed ? "   ·   green = added area, red = removed" : "");
+    }
+
+    private void ImageScroll_Changed(object s, ScrollChangedEventArgs e)
+    {
+        if (e.HorizontalChange == 0 && e.VerticalChange == 0) return;
+        foreach (var other in new[] { ScrollA, ScrollB, ScrollD })
+        {
+            if (ReferenceEquals(other, s)) continue;
+            other.ScrollToHorizontalOffset(e.HorizontalOffset);
+            other.ScrollToVerticalOffset(e.VerticalOffset);
+        }
+    }
+
+    private void ImagePane_SizeChanged(object s, SizeChangedEventArgs e)
+    {
+        bool wide = e.NewSize.Width >= e.NewSize.Height;
+        ImageGrid.Rows = wide ? 1 : 3;
+        ImageGrid.Columns = wide ? 3 : 1;
     }
 
     public void ShowMessage(string title, string message)
@@ -248,6 +365,7 @@ public partial class DiffView : UserControl
         }
         _pendingShow = null;
         double offset = sameFile ? ScrollOffset() : 0;
+        SetImages(null);
 
         _mode = mode;
         _title = title;

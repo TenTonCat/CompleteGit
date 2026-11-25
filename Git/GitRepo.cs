@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using CompleteGit.Shell;
 
@@ -401,6 +402,54 @@ public sealed class GitRepo
         foreach (var (header, text) in SplitFileDiffs(conv.Stdout))
             sb.Append(LooksBinary(text) && plain.TryGetValue(header, out var p) ? p : text);
         return sb.ToString();
+    }
+
+    /// <summary>Biggest file read into memory to show as an image.</summary>
+    private const long MaxImageBytes = 256L * 1024 * 1024;
+
+    /// <summary>
+    /// A file's bytes as of a commit, or with a null <paramref name="rev"/> as staged in the index. Filters run, so an LFS
+    /// pointer comes back as the real object (downloaded if need be). Null when the file isn't there, or on cancel.
+    /// </summary>
+    public async Task<byte[]?> BlobAsync(string? rev, string path, CancellationToken ct = default)
+    {
+        var psi = new ProcessStartInfo(_r.GitExe, $"cat-file --filters {Quote((rev ?? "") + ":" + path)}")
+        {
+            WorkingDirectory = Root, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        try
+        {
+            using var p = Process.Start(psi);
+            if (p == null) return null;
+            using var kill = ct.Register(() => { try { p.Kill(true); } catch { /* already gone */ } });
+            var err = p.StandardError.ReadToEndAsync(ct);
+            var output = new MemoryStream();
+            var buffer = new byte[81920];
+            int n;
+            while ((n = await p.StandardOutput.BaseStream.ReadAsync(buffer, ct)) > 0)
+            {
+                if (output.Length + n > MaxImageBytes) { try { p.Kill(true); } catch { } return null; }
+                output.Write(buffer, 0, n);
+            }
+            await p.WaitForExitAsync(ct);
+            await err;
+            return p.ExitCode == 0 ? output.ToArray() : null;
+        }
+        catch (Exception e) when (e is OperationCanceledException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
+    }
+
+    /// <summary>A working-tree file's bytes, or null when it is missing, unreadable or huge.</summary>
+    public async Task<byte[]?> WorkFileAsync(string path, CancellationToken ct = default)
+    {
+        try
+        {
+            var full = Path.Combine(Root, path.Replace('/', Path.DirectorySeparatorChar));
+            var fi = new FileInfo(full);
+            if (!fi.Exists || fi.Length > MaxImageBytes) return null;
+            return await File.ReadAllBytesAsync(full, ct);
+        }
+        catch (Exception e) when (e is OperationCanceledException or IOException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>Splits multi-file diff output at each "diff --git" line, keyed by that line.</summary>

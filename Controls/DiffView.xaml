@@ -45,6 +45,16 @@
             </Setter>
         </Style>
 
+        <!-- Behind images, so transparent areas read as transparent -->
+        <DrawingBrush x:Key="Checker" TileMode="Tile" Viewport="0,0,16,16" ViewportUnits="Absolute">
+            <DrawingBrush.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="#FF262626" Geometry="M0,0 H2 V2 H0Z"/>
+                    <GeometryDrawing Brush="#FF343434" Geometry="M0,0 H1 V1 H0Z M1,1 H2 V2 H1Z"/>
+                </DrawingGroup>
+            </DrawingBrush.Drawing>
+        </DrawingBrush>
+
         <!-- Side-by-side row -->
         <DataTemplate x:Key="SideBySideTemplate">
             <Grid>
@@ -130,6 +140,12 @@
                     <Button Content="▲" Style="{StaticResource FlatButton}" Click="PrevChange_Click" ToolTip="Previous change, carrying on into the previous file (Shift+F8)"/>
                     <Button Content="▼" Style="{StaticResource FlatButton}" Click="NextChange_Click" ToolTip="Next change, carrying on into the next file (F8)"/>
                     <Border Width="1" Background="{StaticResource LineBrush}" Margin="4,2"/>
+                    <CheckBox x:Name="ScaleCheck" Content="Scale to match" Checked="ImageOption_Changed" Unchecked="ImageOption_Changed" Margin="4,0,8,0" Visibility="Collapsed"
+                              ToolTip="The dimensions changed. Ticked: the old image is resized to the new dimensions before comparing (for artwork that was scaled). Unticked: pixels are compared 1:1 with the old image placed where it fits best, and the added or removed area is striped (for a canvas that grew or was cropped)."/>
+                    <CheckBox x:Name="AmplifyCheck" Content="Amplify difference" Checked="ImageOption_Changed" Unchecked="ImageOption_Changed" Margin="4,0,8,0" Visibility="Collapsed"
+                              ToolTip="Brighten the difference image so the biggest change is full brightness and faint changes show up"/>
+                    <CheckBox x:Name="ActualSizeCheck" Content="Actual size" Checked="ImageOption_Changed" Unchecked="ImageOption_Changed" Margin="4,0,0,0" Visibility="Collapsed"
+                              ToolTip="Show the images pixel for pixel, scrolling all three together, instead of scaling them to fit"/>
                     <CheckBox x:Name="WholeFileCheck" Content="Whole file" Checked="WholeFile_Changed" Unchecked="WholeFile_Changed" Margin="4,0,8,0"
                               ToolTip="Show every line of the file, not just the changes and the lines around them"/>
                     <CheckBox x:Name="SideBySideCheck" Content="Side by side" IsChecked="True" Checked="SideBySide_Changed" Unchecked="SideBySide_Changed" Margin="4,0,0,0"/>
@@ -149,6 +165,7 @@
         </Grid>
         <!-- Side by side: scrolls both sides sideways at once (Shift+wheel does the same) -->
         <ScrollBar x:Name="HBar" DockPanel.Dock="Bottom" Orientation="Horizontal" Visibility="Collapsed" SmallChange="24" ValueChanged="HBar_ValueChanged"/>
+        <Grid>
         <ListBox x:Name="Lines" FontFamily="{StaticResource MonoFont}" FontSize="12" SelectionMode="Extended" MouseDoubleClick="Lines_MouseDoubleClick"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
                  VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
@@ -197,5 +214,59 @@
                 </Style>
             </ListBox.ItemContainerStyle>
         </ListBox>
+        <!-- Image files: before, after and their per-pixel difference. Side by side, or stacked when the panel is tall. -->
+        <Grid x:Name="ImagePane" Visibility="Collapsed" SizeChanged="ImagePane_SizeChanged">
+            <UniformGrid x:Name="ImageGrid" Rows="1" Columns="3">
+                <DockPanel Margin="0,0,1,1">
+                    <TextBlock x:Name="ImageATitle" DockPanel.Dock="Top" Background="{StaticResource Panel2Brush}" Foreground="{StaticResource MutedBrush}"
+                               FontSize="11" Padding="8,2" TextTrimming="CharacterEllipsis"/>
+                    <Grid ClipToBounds="True">
+                        <ScrollViewer x:Name="ScrollA" SizeChanged="ImageView_SizeChanged" Focusable="False" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled"
+                                      ScrollChanged="ImageScroll_Changed">
+                            <Grid x:Name="CanvasA" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#FF0C0C0C">
+                                <Border x:Name="FrameA" HorizontalAlignment="Left" VerticalAlignment="Top" Background="{StaticResource Checker}">
+                                    <Image x:Name="ImageA" Stretch="Fill"/>
+                                </Border>
+                            </Grid>
+                        </ScrollViewer>
+                        <TextBlock x:Name="ImageANone" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   TextAlignment="Center" TextWrapping="Wrap" Margin="12"/>
+                    </Grid>
+                </DockPanel>
+                <DockPanel Margin="0,0,1,1">
+                    <TextBlock x:Name="ImageBTitle" DockPanel.Dock="Top" Background="{StaticResource Panel2Brush}" Foreground="{StaticResource MutedBrush}"
+                               FontSize="11" Padding="8,2" TextTrimming="CharacterEllipsis"/>
+                    <Grid ClipToBounds="True">
+                        <ScrollViewer x:Name="ScrollB" Focusable="False" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled"
+                                      ScrollChanged="ImageScroll_Changed">
+                            <Grid x:Name="CanvasB" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#FF0C0C0C">
+                                <Border x:Name="FrameB" HorizontalAlignment="Left" VerticalAlignment="Top" Background="{StaticResource Checker}">
+                                    <Image x:Name="ImageB" Stretch="Fill"/>
+                                </Border>
+                            </Grid>
+                        </ScrollViewer>
+                        <TextBlock x:Name="ImageBNone" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   TextAlignment="Center" TextWrapping="Wrap" Margin="12"/>
+                    </Grid>
+                </DockPanel>
+                <DockPanel Margin="0,0,1,1">
+                    <TextBlock x:Name="ImageDTitle" DockPanel.Dock="Top" Background="{StaticResource Panel2Brush}" Foreground="{StaticResource MutedBrush}"
+                               FontSize="11" Padding="8,2" TextTrimming="CharacterEllipsis"/>
+                    <Grid ClipToBounds="True">
+                        <ScrollViewer x:Name="ScrollD" Focusable="False" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled"
+                                      ScrollChanged="ImageScroll_Changed">
+                            <Grid x:Name="CanvasD" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#FF0C0C0C">
+                                <Border x:Name="FrameD" HorizontalAlignment="Left" VerticalAlignment="Top">
+                                    <Image x:Name="ImageD" Stretch="Fill"/>
+                                </Border>
+                            </Grid>
+                        </ScrollViewer>
+                        <TextBlock x:Name="ImageDNone" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   TextAlignment="Center" TextWrapping="Wrap" Margin="12"/>
+                    </Grid>
+                </DockPanel>
+            </UniformGrid>
+        </Grid>
+        </Grid>
     </DockPanel>
 </UserControl>
