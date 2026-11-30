@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using CompleteGit.Shell;
 
 namespace CompleteGit.Git;
@@ -521,6 +522,144 @@ public sealed class GitRepo
 
     public Task<CommandResult> CommitAsync(string message, bool amend)
         => Run($"commit{(amend ? " --amend" : "")} -F -", message.Replace("\r\n", "\n").TrimEnd() + "\n");
+
+    // ---------------- edit an earlier commit's message ----------------
+
+    /// <summary>True when the commit is HEAD or one of its ancestors.</summary>
+    public async Task<bool> IsInHeadHistoryAsync(string hash) => (await Q($"merge-base --is-ancestor {hash} HEAD")).ExitCode == 0;
+
+    /// <summary>True when a remote-tracking branch already contains the commit, so rewriting it means a force push.</summary>
+    public async Task<bool> IsOnRemoteAsync(string hash)
+    {
+        var res = await Q($"rev-list --count --max-count=1 {hash} --not --remotes");
+        return res.Ok && res.Stdout.Trim() == "0";
+    }
+
+    /// <summary>
+    /// Replaces the message of HEAD or any ancestor. The commit and everything between it and HEAD are written again as new
+    /// commit objects with the same trees, authors and dates, then HEAD is moved to the new tip. Unlike a rebase this never
+    /// touches the index or working tree, so it works with local changes present and leaves file timestamps alone.
+    /// Signatures on the rewritten commits are dropped (they would no longer verify).
+    /// </summary>
+    public async Task<CommandResult> RewordAsync(string hash, string message)
+    {
+        var ids = await Q($"rev-parse HEAD {hash}^{{commit}}");
+        var idLines = ids.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (!ids.Ok || idLines.Length != 2) return CommandResult.Failed(ids.Stderr);
+        string oldHead = idLines[0], target = idLines[1];
+
+        // Parents before children; only commits that descend from the target change, merged-in side branches keep their ids
+        var list = await Q($"rev-list --topo-order --reverse --ancestry-path {target}..HEAD");
+        if (!list.Ok) return CommandResult.Failed(list.Stderr);
+        var chain = new List<string> { target };
+        chain.AddRange(list.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        if (chain[^1] != oldHead) return Fail($"{target[..8]} is not in the history of HEAD.");
+
+        // Commits are handled as raw bytes so messages in other encodings or with odd whitespace survive exactly
+        _r.Emit(OutputKind.Command, $"git cat-file --batch   ({chain.Count} commit{(chain.Count == 1 ? "" : "s")} to rewrite)");
+        var read = await RawAsync("cat-file --batch", Encoding.ASCII.GetBytes(string.Join("\n", chain) + "\n"));
+        if (read.Exit != 0) return Fail(read.Err);
+
+        var newMessage = Encoding.UTF8.GetBytes(message.Replace("\r\n", "\n").TrimEnd() + "\n");
+        var map = new Dictionary<string, string>();
+        var tmp = Path.Combine(Path.GetTempPath(), "CompleteGit-reword-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            var paths = new List<string>();
+            int pos = 0, signed = 0;
+            foreach (var id in chain)
+            {
+                int nl = Array.IndexOf(read.Out, (byte)'\n', pos);
+                if (nl < 0) return Fail("Unexpected output from git cat-file.");
+                var head = Encoding.ASCII.GetString(read.Out, pos, nl - pos).Split(' ');
+                if (head.Length != 3 || head[0] != id || head[1] != "commit" || !int.TryParse(head[2], out int size) || nl + 1 + size > read.Out.Length)
+                    return Fail("Unexpected output from git cat-file: " + string.Join(" ", head));
+                var raw = read.Out.AsSpan(nl + 1, size).ToArray();
+                pos = nl + 1 + size + 1;
+
+                var rewritten = RewriteCommit(raw, map, id == target ? newMessage : null, ref signed);
+                var prefix = Encoding.ASCII.GetBytes($"commit {rewritten.Length}\0");
+                var all = new byte[prefix.Length + rewritten.Length];
+                prefix.CopyTo(all, 0); rewritten.CopyTo(all, prefix.Length);
+                var digest = id.Length == 64 ? System.Security.Cryptography.SHA256.HashData(all) : System.Security.Cryptography.SHA1.HashData(all);
+                map[id] = Convert.ToHexString(digest).ToLowerInvariant();
+                var path = Path.Combine(tmp, paths.Count.ToString());
+                await File.WriteAllBytesAsync(path, rewritten);
+                paths.Add(path);
+            }
+
+            _r.Emit(OutputKind.Command, "git hash-object -t commit -w --stdin-paths");
+            var write = await RawAsync("hash-object -t commit -w --stdin-paths", Encoding.UTF8.GetBytes(string.Join("\n", paths) + "\n"));
+            if (write.Exit != 0) return Fail(write.Err);
+            var written = Encoding.ASCII.GetString(write.Out).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (!written.SequenceEqual(chain.Select(c => map[c]))) return Fail("git stored different commit ids than expected; nothing was changed.");
+            if (signed > 0) _r.Emit(OutputKind.Info, $"  {signed} rewritten commit(s) were signed; the signatures were dropped.");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* temp folder, not worth failing over */ }
+        }
+
+        // The old-value check makes this a no-op if HEAD moved meanwhile; the reflog entry is the undo
+        return await Run($"update-ref -m \"reword: edit message of {target[..8]}\" HEAD {map[oldHead]} {oldHead}");
+
+        CommandResult Fail(string why)
+        {
+            _r.Emit(OutputKind.Error, why.TrimEnd());
+            return CommandResult.Failed(why);
+        }
+    }
+
+    /// <summary>Copy of a raw commit object with rewritten parents swapped in, signatures removed and optionally a new message.</summary>
+    private static byte[] RewriteCommit(byte[] raw, Dictionary<string, string> map, byte[]? newMessage, ref int signed)
+    {
+        int split = raw.AsSpan().IndexOf("\n\n"u8);
+        // Latin-1 round-trips every byte, whatever encoding the names in the header are in
+        var header = Encoding.Latin1.GetString(raw, 0, split < 0 ? raw.Length : split);
+        var body = newMessage ?? (split < 0 ? Array.Empty<byte>() : raw[(split + 2)..]);
+        var sb = new StringBuilder();
+        bool skipping = false;
+        foreach (var line in header.TrimEnd('\n').Split('\n'))
+        {
+            if (line.StartsWith(' ')) { if (!skipping) sb.Append(line).Append('\n'); continue; } // continuation of the header above
+            bool sig = line.StartsWith("gpgsig ") || line.StartsWith("gpgsig-sha256 ");
+            if (sig) signed++;
+            // The new message is UTF-8, so an "encoding" header no longer applies to it
+            skipping = sig || (newMessage != null && line.StartsWith("encoding "));
+            if (skipping) continue;
+            if (line.StartsWith("parent ") && map.TryGetValue(line[7..], out var parent)) sb.Append("parent ").Append(parent).Append('\n');
+            else sb.Append(line).Append('\n');
+        }
+        sb.Append('\n');
+        var head = Encoding.Latin1.GetBytes(sb.ToString());
+        var result = new byte[head.Length + body.Length];
+        head.CopyTo(result, 0); body.CopyTo(result, head.Length);
+        return result;
+    }
+
+    /// <summary>Runs git with binary stdin/stdout, for plumbing where the console's line-based text handling would lose bytes.</summary>
+    private async Task<(int Exit, byte[] Out, string Err)> RawAsync(string args, byte[] stdin)
+    {
+        var psi = new ProcessStartInfo(_r.GitExe, args)
+        {
+            WorkingDirectory = Root, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start git.");
+        var err = p.StandardError.ReadToEndAsync();
+        var output = new MemoryStream();
+        var copy = p.StandardOutput.BaseStream.CopyToAsync(output);
+        var feed = Task.Run(async () =>
+        {
+            try { await p.StandardInput.BaseStream.WriteAsync(stdin); await p.StandardInput.BaseStream.FlushAsync(); }
+            catch (IOException) { /* git exited before reading everything */ }
+            try { p.StandardInput.Close(); } catch { }
+        });
+        await Task.WhenAll(copy, feed);
+        await p.WaitForExitAsync();
+        return (p.ExitCode, output.ToArray(), await err);
+    }
 
     public Task<CommandResult> FetchAsync() => Run("fetch --all --prune");
     /// <summary>Unattended fetch: a query in the console, and the credential manager may not pop up a sign-in window.</summary>

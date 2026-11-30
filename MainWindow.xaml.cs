@@ -1460,6 +1460,32 @@ public partial class MainWindow : Window
     private void LogCopyHash_Click(object s, RoutedEventArgs e) { if (ContextCommit is { } c) Clipboard.SetText(c.Hash); }
     private void LogCopyShortHash_Click(object s, RoutedEventArgs e) { if (ContextCommit is { } c) Clipboard.SetText(c.ShortHash); }
     private void LogCopyMessage_Click(object s, RoutedEventArgs e) { if (ContextCommit is { } c) Clipboard.SetText(c.Subject); }
+    private async void LogReword_Click(object s, RoutedEventArgs e)
+    {
+        if (_repo == null || ContextCommit is not { } c) return;
+        var repo = _repo;
+        if (_op != RepoOperation.None)
+        {
+            await Dialogs.InfoAsync("Edit message", "Another operation is in progress. Continue or abort it (see the banner at the top) before editing commit messages.");
+            return;
+        }
+        if (!await repo.IsInHeadHistoryAsync(c.Hash))
+        {
+            await Dialogs.InfoAsync("Edit message", $"{c.ShortHash} isn't in the history of what's checked out ({_head.Branch}).\n\nCheck out the branch that contains it first.");
+            return;
+        }
+        var old = (await repo.CommitBodyAsync(c.Hash)).Replace("\r\n", "\n").Trim();
+        var note = await repo.IsOnRemoteAsync(c.Hash)
+            ? "This commit has already been pushed. Changing its message rewrites it and every commit after it, so you'll need Push --force-with-lease afterwards, and anyone who has pulled it will have diverged."
+            : "This commit and any after it get new hashes. Your files and local changes aren't touched.";
+        var r = await Dialogs.InputAsync("Edit commit message", new[] { new DialogField($"Message for {c.ShortHash} (Ctrl+Enter to save)", old, true) }, okText: "Save", message: note);
+        if (r == null) return;
+        var msg = r.Values[0].Replace("\r\n", "\n").Trim();
+        if (msg.Length == 0) { await Dialogs.InfoAsync("Edit message", "A commit message can't be empty."); return; }
+        if (msg == old) return;
+        await DoAsync(x => x.RewordAsync(c.Hash, msg));
+    }
+
     private async void LogReset_Click(object s, RoutedEventArgs e)
     {
         if (ContextCommit is not { } c || s is not MenuItem mi) return;

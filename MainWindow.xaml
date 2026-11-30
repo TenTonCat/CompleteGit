@@ -195,6 +195,7 @@
                                                         <MenuItem Header="New branch here…" Click="LogNewBranch_Click"/>
                                                         <MenuItem Header="New tag here…" Click="LogNewTag_Click"/>
                                                         <Separator/>
+                                                        <MenuItem Header="Edit message…" Click="LogReword_Click" ToolTip="Change this commit's message. Works on any commit in the current branch's history; files and local changes are left alone"/>
                                                         <MenuItem Header="Cherry-pick" Click="LogCherryPick_Click"/>
                                                         <MenuItem Header="Revert" Click="LogRevert_Click"/>
                                                         <MenuItem Header="Reset current branch to here">
