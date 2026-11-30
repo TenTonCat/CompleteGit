@@ -1458,6 +1458,7 @@ public partial class MainWindow : Window
     private void LogCherryPick_Click(object s, RoutedEventArgs e) { if (ContextCommit is { } c) _ = DoAsync(r => r.CherryPickAsync(c.Hash)); }
     private void LogRevert_Click(object s, RoutedEventArgs e) { if (ContextCommit is { } c) _ = DoAsync(r => r.RevertAsync(c.Hash)); }
     private void LogCopyHash_Click(object s, RoutedEventArgs e) { if (ContextCommit is { } c) Clipboard.SetText(c.Hash); }
+    private void LogCopyShortHash_Click(object s, RoutedEventArgs e) { if (ContextCommit is { } c) Clipboard.SetText(c.ShortHash); }
     private void LogCopyMessage_Click(object s, RoutedEventArgs e) { if (ContextCommit is { } c) Clipboard.SetText(c.Subject); }
     private async void LogReset_Click(object s, RoutedEventArgs e)
     {

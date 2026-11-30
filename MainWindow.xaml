@@ -429,12 +429,15 @@
                                                 <DockPanel x:Name="CommitPanel" Visibility="Collapsed">
                                                     <Border DockPanel.Dock="Top" Style="{StaticResource PanelHeader}">
                                                         <DockPanel>
+                                                            <Button DockPanel.Dock="Right" Content="Copy full" Style="{StaticResource FlatButton}" Click="LogCopyHash_Click" ToolTip="Copy the full commit hash"/>
+                                                            <Button DockPanel.Dock="Right" Content="Copy short" Style="{StaticResource FlatButton}" Click="LogCopyShortHash_Click" ToolTip="Copy the short commit hash"/>
                                                             <TextBlock x:Name="CommitHeader" Style="{StaticResource HeaderText}" Text="Commit"/>
                                                         </DockPanel>
                                                     </Border>
                                                     <Border DockPanel.Dock="Top" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="8,4">
                                                         <StackPanel>
-                                                            <TextBlock x:Name="CommitMeta" Foreground="{StaticResource MutedBrush}" FontFamily="{StaticResource MonoFont}" FontSize="11" TextWrapping="Wrap"/>
+                                                            <!-- Read-only TextBox rather than a TextBlock so the hash, author and parents can be selected and copied -->
+                                                            <TextBox x:Name="CommitMeta" IsReadOnly="True" BorderThickness="0" Background="Transparent" Padding="0" Foreground="{StaticResource MutedBrush}" FontFamily="{StaticResource MonoFont}" FontSize="11" TextWrapping="Wrap"/>
                                                             <TextBox x:Name="CommitBody" IsReadOnly="True" BorderThickness="0" Background="Transparent" MaxHeight="110" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Padding="0" Margin="0,4,0,0"/>
                                                         </StackPanel>
                                                     </Border>
