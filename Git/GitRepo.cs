@@ -493,6 +493,12 @@ public sealed class GitRepo
         catch (Exception ex) { return "Could not read file: " + ex.Message; }
     }
 
+    /// <summary>
+    /// Set while conflicts left by a stash re-apply (pop, apply or --autostash) are being worked through. git records no
+    /// operation for that, so this keeps the banner up after the last conflict is staged, until Finish.
+    /// </summary>
+    public bool StashConflictPending { get; set; }
+
     public RepoOperation GetOperation()
     {
         if (File.Exists(Path.Combine(GitDir, "MERGE_HEAD"))) return RepoOperation.Merge;

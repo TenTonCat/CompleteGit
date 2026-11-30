@@ -140,9 +140,9 @@
             <Border DockPanel.Dock="Top" x:Name="OpBanner" Visibility="Collapsed" Background="#5A3A00" BorderBrush="#8A5A00" BorderThickness="0,0,0,1" Padding="10,5">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                        <Button Content="Continue" Click="OpContinue_Click" Style="{StaticResource AccentButton}"/>
+                        <Button x:Name="BtnOpContinue" Content="Continue" Click="OpContinue_Click" Style="{StaticResource AccentButton}"/>
                         <Button x:Name="BtnOpSkip" Content="Skip" Click="OpSkip_Click"/>
-                        <Button Content="Abort" Click="OpAbort_Click"/>
+                        <Button x:Name="BtnOpAbort" Content="Abort" Click="OpAbort_Click"/>
                     </StackPanel>
                     <TextBlock x:Name="OpBannerText" VerticalAlignment="Center" FontWeight="SemiBold"/>
                 </DockPanel>

@@ -487,10 +487,30 @@ public partial class MainWindow : Window
 
     private void ApplyOperation()
     {
+        int conflicts = _status.Count(s => s.Conflicted);
+        if (_op == RepoOperation.None && _repo != null)
+        {
+            // Conflicts with no merge/rebase/etc. under way come from re-applying a stash: there is nothing to commit,
+            // the files just need resolving, then unstaging back into ordinary changes.
+            if (conflicts > 0) _repo.StashConflictPending = true;
+            else if (!_status.Any(s => s.HasStaged)) _repo.StashConflictPending = false; // sorted out by hand
+            if (_repo.StashConflictPending)
+            {
+                OpBanner.Visibility = Visibility.Visible;
+                BtnOpContinue.Content = "Finish";
+                BtnOpSkip.Visibility = Visibility.Collapsed;
+                BtnOpAbort.Visibility = Visibility.Collapsed;
+                OpBannerText.Text = conflicts > 0
+                    ? $"Stashed changes didn't re-apply cleanly — {conflicts} conflicted file(s). Right-click to take ours (current) or theirs (stash), or edit them, then Finish"
+                    : "Stash conflicts resolved — press Finish to unstage the files and tidy up the stash";
+                return;
+            }
+        }
+        BtnOpContinue.Content = "Continue";
+        BtnOpAbort.Visibility = Visibility.Visible;
         if (_op == RepoOperation.None) { OpBanner.Visibility = Visibility.Collapsed; return; }
         OpBanner.Visibility = Visibility.Visible;
         BtnOpSkip.Visibility = _op == RepoOperation.Merge ? Visibility.Collapsed : Visibility.Visible;
-        int conflicts = _status.Count(s => s.Conflicted);
         OpBannerText.Text = _op switch
         {
             RepoOperation.Merge => "Merge in progress",
@@ -780,6 +800,7 @@ public partial class MainWindow : Window
     private async Task PullWithRecoveryAsync(string mode)
     {
         if (_repo == null) { ConsoleView.Append(OutputKind.Error, "No repository open."); return; }
+        if (await BlockedByConflictsAsync("pull")) return;
         var repo = _repo;
         var res = await repo.PullAsync(mode);
         if (res.ExitCode == 0 || res.Cancelled || !res.Stderr.Contains("would be overwritten by")) { await RefreshAsync(); return; }
@@ -847,6 +868,7 @@ public partial class MainWindow : Window
     private async Task CheckoutTargetAsync(string target, bool remoteBranch = false)
     {
         if (_repo == null) return;
+        if (await BlockedByConflictsAsync("switch branches")) return;
         var repo = _repo;
         Task<CommandResult> Go() => remoteBranch ? repo.CheckoutRemoteAsync(target) : repo.CheckoutAsync(target);
         var res = await Go();
@@ -2052,7 +2074,53 @@ public partial class MainWindow : Window
     private void StashPopLatest_Click(object s, RoutedEventArgs e) { if (_stashes.Count > 0) _ = DoAsync(r => r.StashPopAsync(_stashes[0].Id)); }
     private void StashApplyLatest_Click(object s, RoutedEventArgs e) { if (_stashes.Count > 0) _ = DoAsync(r => r.StashApplyAsync(_stashes[0].Id)); }
 
-    private void OpContinue_Click(object s, RoutedEventArgs e) => _ = DoAsync(r => r.OperationContinueAsync(_op));
+    private void OpContinue_Click(object s, RoutedEventArgs e)
+    {
+        if (_op == RepoOperation.None && _repo is { StashConflictPending: true }) { _ = FinishStashConflictAsync(); return; }
+        _ = DoAsync(r => r.OperationContinueAsync(_op));
+    }
+
+    /// <summary>
+    /// Ends a conflicted stash re-apply: what git staged while applying goes back to being unstaged changes (as a clean pop
+    /// leaves them), and the stash git kept is dropped if the user agrees. Its changes are now in the working tree.
+    /// </summary>
+    private async Task FinishStashConflictAsync()
+    {
+        if (_repo == null) return;
+        int conflicts = _status.Count(x => x.Conflicted);
+        if (conflicts > 0)
+        {
+            await Dialogs.InfoAsync("Conflicts left", $"{conflicts} file(s) still have conflicts. Resolve them first: right-click to take ours or theirs, or edit out the markers and stage them.");
+            return;
+        }
+        var top = _stashes.FirstOrDefault();
+        int pick = top == null ? 1 : await Dialogs.ChooseAsync("Finish stash re-apply",
+            "The resolved files will be unstaged so they're ordinary local changes again.\n\n"
+            + $"git kept the stash because of the conflict. The newest is:\n\n{top.Id}: {top.Message}\n\n"
+            + "If that's the one that was being re-applied, its changes are now in your working tree and it can go.",
+            ($"Unstage and drop {top.Id}", false),
+            ("Unstage and keep the stash", false));
+        if (pick < 0) return;
+        var repo = _repo;
+        await DoAsync(async r =>
+        {
+            var res = await r.UnstageAllAsync();
+            if (res.ExitCode != 0 || pick != 0 || top == null) return res;
+            return await r.StashDropAsync(top.Id);
+        });
+        repo.StashConflictPending = false;
+        ApplyOperation();
+    }
+
+    /// <summary>git refuses to pull or switch with unmerged files, and only says so in the console; say it in a dialog.</summary>
+    private async Task<bool> BlockedByConflictsAsync(string what)
+    {
+        int conflicts = _status.Count(x => x.Conflicted);
+        if (conflicts == 0) return false;
+        await Dialogs.InfoAsync($"Can't {what} yet", $"{conflicts} file(s) have unresolved conflicts, and git won't {what} until they're resolved.\n\n"
+            + "Follow the banner at the top: resolve the files, then press " + (_op == RepoOperation.None ? "Finish." : "Continue or Abort."));
+        return true;
+    }
     private void OpSkip_Click(object s, RoutedEventArgs e) => _ = DoAsync(r => r.OperationSkipAsync(_op));
     private async void OpAbort_Click(object s, RoutedEventArgs e)
     {
