@@ -2105,7 +2105,13 @@ public partial class MainWindow : Window
         else if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control) { OpenRepo_Click(this, new RoutedEventArgs()); e.Handled = true; }
         else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control && CommitMessage.IsKeyboardFocusWithin) { _ = CommitAsync(false); e.Handled = true; }
         else if (e.Key == Key.OemTilde && Keyboard.Modifiers == ModifierKeys.Control) { ShowPanel("console"); ConsoleView.FocusInput(); e.Handled = true; }
-        else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { LogFilter.Focus(); LogFilter.SelectAll(); e.Handled = true; }
+        else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            // In the Compare panel (or when the log isn't showing) Ctrl+F searches the diff; elsewhere it filters the log.
+            if (Diff.CanFind && (Diff.IsKeyboardFocusWithin || !LogFilter.IsVisible)) Diff.OpenFind();
+            else { LogFilter.Focus(); LogFilter.SelectAll(); }
+            e.Handled = true;
+        }
         else if (e.Key == Key.Delete && RefTree.IsKeyboardFocusWithin && SelectedStashes() is { Count: > 0 } del) { _ = DropStashesAsync(del); e.Handled = true; }
     }
 }

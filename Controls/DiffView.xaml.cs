@@ -201,6 +201,11 @@ public partial class DiffView : UserControl
             var h = _history != null ? Visibility.Visible : Visibility.Collapsed;
             MenuLineHistory.Visibility = h; MenuBlame.Visibility = h; MenuHistorySep.Visibility = h;
         };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.F3 && _images == null && FindBox.Text.Length > 0) { Find(Keyboard.Modifiers == ModifierKeys.Shift ? -1 : +1); e.Handled = true; }
+            else if (e.Key == Key.Escape && FindBar.IsVisible && _editing == null) { CloseFind(); e.Handled = true; }
+        };
         Lines.SizeChanged += (_, _) => UpdateHBar();
         Lines.PreviewMouseWheel += (_, e) =>
         {
@@ -267,7 +272,8 @@ public partial class DiffView : UserControl
         Lines.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         AmplifyCheck.Visibility = ActualSizeCheck.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         ScaleCheck.Visibility = images?.Resized == true ? Visibility.Visible : Visibility.Collapsed;
-        WholeFileCheck.Visibility = SideBySideCheck.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        WholeFileCheck.Visibility = SideBySideCheck.Visibility = BtnFind.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        if (on) FindBar.Visibility = Visibility.Collapsed;
         if (!on) ImageA.Source = ImageB.Source = ImageD.Source = null;
     }
 
@@ -529,6 +535,82 @@ public partial class DiffView : UserControl
         // Not the same view any more: the reload should land on the first change, not the old scroll position.
         if (ShowsDiff) _title = " ";
         WholeFileChanged?.Invoke(v);
+    }
+
+    // ---------------------------------------------------------------- find
+
+    /// <summary>True when there is diff text to search (not an image comparison).</summary>
+    public bool CanFind => _images == null;
+
+    /// <summary>Opens the find bar and puts the caret in it.</summary>
+    public void OpenFind()
+    {
+        if (!CanFind) return;
+        if (_editing != null) EndEdit(save: true);
+        FindBar.Visibility = Visibility.Visible;
+        FindBox.Focus();
+        FindBox.SelectAll();
+    }
+
+    private void CloseFind()
+    {
+        FindBar.Visibility = Visibility.Collapsed;
+        if (Lines.SelectedItem is { } sel && Lines.ItemContainerGenerator.ContainerFromItem(sel) is ListBoxItem item) item.Focus();
+        else Lines.Focus();
+    }
+
+    /// <summary>Column of the match in a row's text, or -1. Either side counts; so do header and hunk lines.</summary>
+    private static int MatchColumn(DiffRow r, string q, StringComparison cmp)
+    {
+        if (r.IsFull) return r.FullText.IndexOf(q, cmp);
+        int l = r.LeftText.IndexOf(q, cmp);
+        return l >= 0 ? l : r.RightText.IndexOf(q, cmp);
+    }
+
+    /// <summary>
+    /// Selects the next (+1) or previous (-1) row containing the search text, wrapping round at either end.
+    /// <paramref name="inclusive"/> lets the selected row itself count, so typing more narrows in place.
+    /// </summary>
+    private void Find(int dir, bool inclusive = false)
+    {
+        var q = FindBox.Text;
+        if (q.Length == 0) { FindCount.Text = ""; return; }
+        var cmp = FindCase.IsChecked == true ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var hits = new List<int>();
+        for (int i = 0; i < _rows.Count; i++)
+            if (MatchColumn(_rows[i], q, cmp) >= 0) hits.Add(i);
+        if (hits.Count == 0) { FindCount.Text = "No matches"; return; }
+
+        int sel = Lines.SelectedItem is DiffRow r ? _rows.IndexOf(r) : -1;
+        // With nothing selected, start from the top of what's on screen.
+        int here = sel >= 0 ? sel : (int)ScrollOffset() - 1;
+        if (sel < 0) inclusive = false;
+        int at = dir > 0 ? hits.FindIndex(h => inclusive ? h >= here : h > here) : hits.FindLastIndex(h => h < here);
+        if (at < 0) at = dir > 0 ? 0 : hits.Count - 1;
+        FindCount.Text = $"{at + 1} of {hits.Count}";
+        JumpTo(hits[at]);
+
+        // Side by side, bring a match that is off to the right (or left) into view.
+        if (_sideBySide && HBar.IsVisible && _rows[hits[at]].IsPair)
+        {
+            double x = MatchColumn(_rows[hits[at]], q, cmp) * _charWidth, w = q.Length * _charWidth;
+            if (x < HBar.Value || x + w > HBar.Value + HBar.ViewportSize)
+                HBar.Value = Math.Clamp(x - 4 * _charWidth, 0, HBar.Maximum);
+        }
+    }
+
+    private void FindOpen_Click(object s, RoutedEventArgs e) => OpenFind();
+    private void FindClose_Click(object s, RoutedEventArgs e) => CloseFind();
+    private void FindNext_Click(object s, RoutedEventArgs e) => Find(+1);
+    private void FindPrev_Click(object s, RoutedEventArgs e) => Find(-1);
+    private void FindBox_TextChanged(object s, TextChangedEventArgs e) => Find(+1, inclusive: true);
+    private void FindCase_Changed(object s, RoutedEventArgs e) => Find(+1, inclusive: true);
+
+    private void FindBox_PreviewKeyDown(object s, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        Find(Keyboard.Modifiers == ModifierKeys.Shift ? -1 : +1);
+        e.Handled = true;
     }
 
     // ---------------------------------------------------------------- parsing

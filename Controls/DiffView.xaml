@@ -139,6 +139,7 @@
                     <Border Width="1" Background="{StaticResource LineBrush}" Margin="4,2"/>
                     <Button Content="▲" Style="{StaticResource FlatButton}" Click="PrevChange_Click" ToolTip="Previous change, carrying on into the previous file (Shift+F8)"/>
                     <Button Content="▼" Style="{StaticResource FlatButton}" Click="NextChange_Click" ToolTip="Next change, carrying on into the next file (F8)"/>
+                    <Button x:Name="BtnFind" Content="Find" Style="{StaticResource FlatButton}" Click="FindOpen_Click" ToolTip="Search the text shown here (Ctrl+F). Tick Whole file to search all of it."/>
                     <Border Width="1" Background="{StaticResource LineBrush}" Margin="4,2"/>
                     <CheckBox x:Name="ScaleCheck" Content="Scale to match" Checked="ImageOption_Changed" Unchecked="ImageOption_Changed" Margin="4,0,8,0" Visibility="Collapsed"
                               ToolTip="The dimensions changed. Ticked: the old image is resized to the new dimensions before comparing (for artwork that was scaled). Unticked: pixels are compared 1:1 with the old image placed where it fits best, and the added or removed area is striped (for a canvas that grew or was cropped)."/>
@@ -153,6 +154,17 @@
                 <TextBlock x:Name="TitleText" Style="{StaticResource HeaderText}" Text="Diff" TextTrimming="CharacterEllipsis"/>
                 <TextBlock x:Name="StatsText" Foreground="{StaticResource MutedBrush}" Margin="12,0,0,0" VerticalAlignment="Center"/>
             </DockPanel>
+        </Border>
+        <!-- Find in the diff: Enter / F3 next, Shift+Enter / Shift+F3 previous, Esc closes -->
+        <Border x:Name="FindBar" DockPanel.Dock="Top" Background="{StaticResource Panel2Brush}" Padding="6,3" Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal">
+                <TextBox x:Name="FindBox" Width="260" TextChanged="FindBox_TextChanged" PreviewKeyDown="FindBox_PreviewKeyDown" VerticalAlignment="Center"/>
+                <Button Content="▲" Style="{StaticResource FlatButton}" Click="FindPrev_Click" ToolTip="Previous match (Shift+F3)"/>
+                <Button Content="▼" Style="{StaticResource FlatButton}" Click="FindNext_Click" ToolTip="Next match (F3)"/>
+                <CheckBox x:Name="FindCase" Content="Match case" Checked="FindCase_Changed" Unchecked="FindCase_Changed" Margin="8,0" VerticalAlignment="Center"/>
+                <TextBlock x:Name="FindCount" Foreground="{StaticResource MutedBrush}" Margin="4,0,8,0" VerticalAlignment="Center"/>
+                <Button Content="✕" Style="{StaticResource FlatButton}" Click="FindClose_Click" ToolTip="Close (Esc)"/>
+            </StackPanel>
         </Border>
         <Grid x:Name="SideTitles" DockPanel.Dock="Top" Background="{StaticResource Panel2Brush}">
             <Grid.ColumnDefinitions>
