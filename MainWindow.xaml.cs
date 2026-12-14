@@ -66,6 +66,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DarkTitleBar.Apply(this);
+        CompleteGit.Shell.TaskbarIdentity.Apply(this);
         _settings = Settings.Load();
         if (_settings.WindowWidth is > 300) Width = _settings.WindowWidth.Value;
         if (_settings.WindowHeight is > 300) Height = _settings.WindowHeight.Value;

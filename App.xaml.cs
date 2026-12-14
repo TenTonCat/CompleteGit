@@ -9,6 +9,7 @@ public partial class App : Application
         base.OnStartup(e);
         // Run from a copy so publish\ stays writable; the copy shows a banner when a newer build lands there.
         if (Updater.RelaunchFromCopy(e.Args)) { Shutdown(); return; }
+        Shell.TaskbarIdentity.ApplyToProcess();
         DispatcherUnhandledException += (_, args) =>
         {
             args.Handled = true;
