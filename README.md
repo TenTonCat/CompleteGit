@@ -4,6 +4,16 @@ CompleteGit is a desktop Git client for Windows (C# / WPF / .NET 10) with one de
 **every git command the UI runs is executed through a built-in console pane, and you can type
 your own commands into that same console.**
 
+## Install
+
+Download `CompleteGit-Setup-<version>.exe` from the [latest release](https://github.com/TenTonCat/CompleteGit/releases/latest).
+It installs per user (no admin needed) and offers to fetch the .NET 10 Desktop Runtime from Microsoft if it's missing.
+You also need [Git for Windows](https://git-scm.com/download/win). The installer isn't code-signed yet, so Windows
+SmartScreen may ask you to confirm (More info, then Run anyway).
+
+To build the installer: `pwsh installer/build.ps1` (needs Inno Setup 6, `winget install JRSoftware.InnoSetup`); it writes
+`installer/out/CompleteGit-Setup-<version>.exe`, taking the version from `CompleteGit.csproj`.
+
 ## Run
 
 ```
